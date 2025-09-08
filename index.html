@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Ultimate Royale — Single File</title>
+<style>
+:root{--bg:#071224;--panel:#0b1b2a;--accent:#7ef0a6;--danger:#ff6b6b;--muted:#9fb6c9}
+html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;background:linear-gradient(180deg,#02101a,#071326);color:#e6f5ff}
+#app{max-width:1100px;margin:10px auto;padding:12px;box-sizing:border-box}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{margin:0;font-size:18px}
+.controls{display:flex;gap:8px;align-items:center}
+button{background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.05);padding:8px 10px;border-radius:8px;color:var(--accent);cursor:pointer}
+canvas{display:block;width:100%;height:auto;border-radius:10px;background:#071226;margin-top:12px;touch-action:none}
+.panel{margin-top:10px;padding:10px;border-radius:10px;background:linear-gradient(180deg,rgba(255,255,255,0.02),rgba(255,255,255,0.01));border:1px solid rgba(255,255,255,0.03)}
+.small{font-size:13px;color:var(--muted)}
+.flex{display:flex;gap:8px}
+.touch-joystick{position:fixed;left:18px;bottom:18px;width:110px;height:110px;border-radius:999px;background:rgba(255,255,255,0.03);z-index:60;display:none}
+.touch-fire{position:fixed;right:18px;bottom:28px;width:84px;height:84px;border-radius:999px;background:var(--danger);display:none;align-items:center;justify-content:center;color:#fff;font-weight:700;z-index:61}
+@media(max-width:720px){ .touch-joystick,.touch-fire{display:flex} }
+.modal{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,0.7);display:flex;align-items:center;justify-content:center;z-index:100}
+.modalBox{background:#081722;padding:18px;border-radius:10px;width:92%;max-width:760px;color:#dff}
+.row{display:flex;gap:8px;align-items:center}
+.itemBtn{padding:6px 10px;border-radius:8px;background:#123;border:1px solid rgba(255,255,255,0.04);color:var(--accent)}
+.stat{font-weight:700;color:#fff}
+.badge{background:#1b2b3a;padding:4px 8px;border-radius:8px}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Ultimate Royale — Premium Demo</h1>
+    <div class="controls">
+      <div class="small">Coins: <span id="uiCoins">0</span></div>
+      <div class="small">Kills: <span id="uiKills">0</span></div>
+      <div class="small">Wave: <span id="uiWave">0</span></div>
+      <button id="btnShop">Shop</button>
+      <button id="btnStart">Start</button>
+      <button id="btnRespawn">Revive</button>
+    </div>
+  </header>
+
+  <canvas id="game" width="1024" height="640"></canvas>
+
+  <div class="panel">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <div>
+        <div class="small">Controls — Desktop: WASD move, mouse aim & click to shoot. Mobile: joystick + FIRE button.</div>
+        <div class="small">Quests: complete session quests for coin rewards.</div>
+      </div>
+      <div style="text-align:right">
+        <div class="small">Mode: <span id="uiMode">Survival</span></div>
+      </div>
+    </div>
+    <div style="margin-top:8px" id="questBox"></div>
+  </div>
+</div>
+
+<!-- Mobile UI -->
+<div class="touch-joystick" id="joy"></div>
+<div class="touch-fire" id="fireBtn">FIRE</div>
+
+<!-- Shop Modal -->
+<div id="shopModal" class="modal" style="display:none">
+  <div class="modalBox">
+    <h3>Shop & Upgrades</h3>
+    <div class="small" style="margin-bottom:8px">Coins: <span id="shopCoins">0</span></div>
+
+    <h4>Skins (one-time)</h4>
+    <div id="skinsList" class="row" style="flex-wrap:wrap"></div>
+
+    <h4 style="margin-top:12px">Upgrades (levels)</h4>
+    <div id="upgradesList"></div>
+
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+      <button id="closeShop">Close</button>
+      <button id="exportSave">Export Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- Game Over / Revive Modal -->
+<div id="reviveModal" class="modal" style="display:none">
+  <div class="modalBox">
+    <h3>You're down</h3>
+    <p id="reviveText">You died. Use a revive to get back into the fight.</p>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+      <button id="reviveBuy" class="itemBtn">Use Revive (cost: <span id="reviveCost">30</span> coins)</button>
+      <button id="reviveRestart">Restart Match</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* Ultimate Royale — single-file full game
+   Features:
+   - Waves of enemies, loot, coins
+   - Shop with skins (one-time) and upgrades (level up to cap)
+   - Quests per session
+   - Revive (one per match), and restart match
+   - Mobile controls (joystick + fire) + desktop (WASD + mouse)
+   - Persistent save (coins, owned skins, upgrade levels)
+*/
+
+// ---------- CONFIG ----------
+const MAP_W = 2000, MAP_H = 1300;
+const PLAYER_RADIUS = 14, ENEMY_RADIUS = 12;
+const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
+canvas.width = 1024; canvas.height = 640;
+
+// ---------- PERSISTENCE ----------
+const SAVE_KEY = 'ur_save_v1';
+let save = { coins: 0, skins: {}, upgrades: {}, bestKills: 0 };
+try{ const s = JSON.parse(localStorage.getItem(SAVE_KEY)); if(s) save = Object.assign(save, s); } catch(e){}
+function persist(){ localStorage.setItem(SAVE_KEY, JSON.stringify(save)); updateUI(); }
+
+// ---------- UI ----------
+const uiCoins = document.getElementById('uiCoins'), uiKills = document.getElementById('uiKills'), uiWave = document.getElementById('uiWave');
+uiCoins.textContent = save.coins;
+uiKills.textContent = 0;
+uiWave.textContent = 0;
+document.getElementById('shopCoins').textContent = save.coins;
+
+function updateUI(){ uiCoins.textContent = save.coins; document.getElementById('shopCoins').textContent = save.coins; }
+
+// ---------- GAME STATE ----------
+let player = { id:'you', x: MAP_W/2, y: MAP_H/2, angle:0, hp:100, speed:180, ammo:10, maxAmmo:10, alive:true, usedRevive:false };
+let bullets = [], enemies = [], pickups = []; // pickups: {id,x,y,type,val,ttl}
+let wave = 0, kills = 0, running = false;
+let lastTime = performance.now();
+let quests = []; // session quests
+let questUI = document.getElementById('questBox');
+
+// ---------- SHOP CONFIG ----------
+const SKINS = [
+  { id:'skin-neon', name:'Neon', price:50, color:'#8cffdb' },
+  { id:'skin-gold', name:'Gold', price:120, color:'#ffd86b' },
+  { id:'skin-night', name:'Night', price:30, color:'#9fe6ff' }
+];
+const UPGRADES = {
+  speed: { name:'Speed', basePrice:30, level: save.upgrades.speed||0, cap:4, effectPerLevel: 30 }, // increases speed
+  ammo: { name:'Max Ammo', basePrice:40, level: save.upgrades.ammo||0, cap:3, effectPerLevel: 4 },
+  armor: { name:'Armor', basePrice:50, level: save.upgrades.armor||0, cap:5, effectPerLevel:6 }, // HP boost
+  autoHeal: { name:'Auto-Heal', basePrice:70, level: save.upgrades.autoHeal||0, cap:1, effectPerLevel:1 } // boolean
+};
+
+// ---------- QUICKSAVE / LOAD ----------
+function saveState(){ save.coins = save.coins || 0; save.upgrades = { speed: UPGRADES.speed.level, ammo: UPGRADES.ammo.level, armor: UPGRADES.armor.level, autoHeal: UPGRADES.autoHeal.level }; persist(); }
+
+// ---------- UTILS ----------
+function rand(min,max){ return Math.random()*(max-min)+min; }
+function randInt(a,b){ return Math.floor(Math.random()*(b-a+1))+a; }
+function clamp(v,a,b){ return Math.max(a, Math.min(b, v)); }
+function now(){ return performance.now(); }
+
+// ---------- AUDIO ----------
+let audioCtx = null;
+function ensureAudio(){ if(!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+function sfx(freq=440, t=0.06, type='sine', vol=0.06){ if(!audioCtx) return; const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.type=type; o.frequency.value = freq; g.gain.value=vol; o.connect(g); g.connect(audioCtx.destination); o.start(); g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + t); o.stop(audioCtx.currentTime + t + 0.02); }
+
+// unlock audio on first pointer
+document.addEventListener('pointerdown', ()=>{ ensureAudio(); if(audioCtx.state === 'suspended') audioCtx.resume(); }, { once:true });
+
+// ---------- INPUT ----------
+let keys = {}, pointer = {x:0,y:0,down:false};
+window.addEventListener('keydown', e => keys[e.key.toLowerCase()] = true);
+window.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+canvas.addEventListener('pointermove', e => { const r = canvas.getBoundingClientRect(); pointer.x = (e.clientX - r.left) * (canvas.width / r.width); pointer.y = (e.clientY - r.top) * (canvas.height / r.height); });
+canvas.addEventListener('pointerdown', e => pointer.down = true);
+canvas.addEventListener('pointerup', e => pointer.down = false);
+
+// mobile joystick
+const joyEl = document.getElementById('joy'); let joyActive=false, joyCenter=null, joyDX=0, joyDY=0;
+function initJoystick(){
+  joyEl.addEventListener('pointerdown', e => { joyEl.setPointerCapture(e.pointerId); joyActive=true; const r=joyEl.getBoundingClientRect(); joyCenter={x:r.left+r.width/2,y:r.top+r.height/2}; });
+  joyEl.addEventListener('pointermove', e => { if(!joyActive) return; const dx = e.clientX - joyCenter.x, dy = e.clientY - joyCenter.y; const len = Math.hypot(dx,dy); const max = 40; const nx = len>0?dx/len:0, ny = len>0?dy/len:0; const mag = Math.min(max,len)/max; joyDX = nx*mag; joyDY = ny*mag; keys['w'] = joyDY < -0.35; keys['s'] = joyDY > 0.35; keys['a'] = joyDX < -0.35; keys['d'] = joyDX > 0.35; });
+  joyEl.addEventListener('pointerup', e => { joyActive=false; joyDX=joyDY=0; keys['w']=keys['a']=keys['s']=keys['d']=false; });
+}
+initJoystick();
+const fireBtn = document.getElementById('fireBtn'); let touchingFire=false;
+fireBtn.addEventListener('pointerdown', ()=> touchingFire=true);
+fireBtn.addEventListener('pointerup', ()=> touchingFire=false);
+
+// ---------- GAMEPLAY: spawn / waves ----------
+function spawnEnemy(kind='grunt'){
+  const side = randInt(0,3);
+  let x,y;
+  if(side===0){ x = rand(50, MAP_W-50); y = -40; }
+  else if(side===1){ x = rand(50, MAP_W-50); y = MAP_H+40; }
+  else if(side===2){ x = -40; y = rand(50, MAP_H-50); }
+  else { x = MAP_W+40; y = rand(50, MAP_H-50); }
+  enemies.push({ id:'e_'+Math.random().toString(36).slice(2,8), x, y, hp: kind==='tank'? 50: 20, speed: kind==='tank'?70:110, atk: kind==='tank'?12:6, kind, lastShot:0, alive:true });
+}
+
+function spawnPickup(x,y,type='coin',val=10){
+  pickups.push({ id:'p_'+Math.random().toString(36).slice(2,8), x,y,type,val,ttl:20000 });
+}
+
+function startWave(){
+  wave++; document.getElementById('uiWave').textContent = wave;
+  const count = Math.min(6 + wave*2, 28);
+  for(let i=0;i<count;i++) spawnEnemy(Math.random()<0.15?'tank':'grunt');
+  // more pickups
+  for(let i=0;i<3;i++) spawnPickup(rand(200, MAP_W-200), rand(200, MAP_H-200), Math.random()<0.7?'coin':'ammo', Math.random()<0.5?randInt(5,20):randInt(3,8));
+  // auto-heal upgrade effect
+  if(UPGRADES.autoHeal.level > 0) player.hp = Math.min(100 + UPGRADES.armor.level*UPGRADES.armor.effectPerLevel, player.hp + 30);
+  running = true;
+  sfx(880,0.12,'sine',0.08);
+}
+
+// ---------- ENEMY AI ----------
+function enemyAI(e, dt){
+  if(!e.alive) return;
+  const dx = player.x - e.x, dy = player.y - e.y;
+  const dist = Math.hypot(dx,dy);
+  if(dist < 250 && Math.random() < 0.02){
+    // dash occasionally
+    e.x += Math.sign(dx)*e.speed*dt*1.6; e.y += Math.sign(dy)*e.speed*dt*1.6;
+  } else if(dist < 360 && Math.random() < 0.02){
+    const nowt = now();
+    if(!e.lastShot || nowt - e.lastShot > (e.kind==='tank'?900:400)){
+      e.lastShot = nowt;
+      const ang = Math.atan2(dy,dx);
+      bullets.push({ x: e.x + Math.cos(ang)*10, y: e.y + Math.sin(ang)*10, vx: Math.cos(ang)*460*dt, vy: Math.sin(ang)*460*dt, owner:e.id, t: now() });
+    }
+  } else {
+    const ang = Math.atan2(dy,dx);
+    e.x += Math.cos(ang)*e.speed*dt;
+    e.y += Math.sin(ang)*e.speed*dt;
+  }
+  e.x = clamp(e.x, 10, MAP_W-10); e.y = clamp(e.y, 10, MAP_H-10);
+}
+
+// ---------- PLAYER FIRE ----------
+function playerFire(){
+  const nowt = now();
+  if(!player.lastShot) player.lastShot = 0;
+  const rate = (UPGRADES.ammo.level>0?140:220) - (UPGRADES.speed.level>2?20:0);
+  if((pointer.down || touchingFire) && (nowt - player.lastShot > rate) && player.ammo > 0 && player.alive){
+    const r = canvas.getBoundingClientRect();
+    const worldX = (pointer.x / canvas.width) * MAP_W;
+    const worldY = (pointer.y / canvas.height) * MAP_H;
+    const ang = Math.atan2(worldY - player.y, worldX - player.x);
+    player.angle = ang;
+    bullets.push({ x: player.x + Math.cos(ang)*16, y: player.y + Math.sin(ang)*16, vx: Math.cos(ang)*600*(16/1000), vy: Math.sin(ang)*600*(16/1000), owner: player.id, t: now() });
+    player.lastShot = nowt; player.ammo = Math.max(0, player.ammo - 1);
+    sfx(980,0.03,'square',0.06);
+  }
+}
+
+// ---------- COLLISIONS ----------
+function collisions(){
+  // bullets vs enemies/player
+  for(const b of bullets){
+    if(b.owner !== player.id && player.alive){
+      const dx = b.x - player.x, dy = b.y - player.y;
+      if(dx*dx + dy*dy < (PLAYER_RADIUS*PLAYER_RADIUS)){
+        player.hp -= 12 - (UPGRADES.armor.level*UPGRADES.armor.effectPerLevel*0.05);
+        b.hit = true; sfx(220,0.08,'sawtooth',0.08);
+        if(player.hp <= 0){ player.alive = false; running=false; openReviveModal(); }
+      }
+    }
+    for(const e of enemies){
+      if(!e.alive) continue;
+      if(b.owner === e.id) continue;
+      const dx = b.x - e.x, dy = b.y - e.y;
+      if(dx*dx + dy*dy < (ENEMY_RADIUS*ENEMY_RADIUS)){
+        e.hp -= 18; b.hit = true;
+        if(e.hp <= 0){ e.alive=false; kills++; uiKills.textContent = kills; spawnPickup(e.x,e.y,'coin', Math.random()<0.2? randInt(12,30): randInt(5,14)); sfx(1200,0.12,'triangle',0.09); giveShake(6); updateQuests('kill',1); }
+        else sfx(600,0.06,'sine',0.06);
+      }
+    }
+  }
+  // pickups
+  pickups = pickups.filter(p=>{
+    p.ttl = (p.ttl||20000) - 16;
+    if(p.ttl <= 0) return false;
+    const dx = p.x - player.x, dy = p.y - player.y;
+    if(Math.hypot(dx,dy) < 28 && player.alive){
+      if(p.type === 'coin'){ save.coins += p.val; persist(); updateUI(); updateQuests('collect',p.val); }
+      if(p.type === 'ammo'){ player.ammo = Math.min(player.maxAmmo + UPGRADES.ammo.level*UPGRADES.ammo.effectPerLevel, player.ammo + p.val); }
+      sfx(1200,0.06,'sine',0.08);
+      return false;
+    }
+    return true;
+  });
+  bullets = bullets.filter(b => !b.hit && (now() - b.t) < 5000);
+}
+
+// ---------- REVIVE UI ----------
+const reviveModal = document.getElementById('reviveModal');
+const reviveCostBase = 30;
+function openReviveModal(){ document.getElementById('reviveText').textContent = player.alive ? 'You are alive' : 'You died. Revive once per match.'; document.getElementById('reviveCost').textContent = Math.max(reviveCostBase, Math.floor(reviveCostBase + wave*5)); reviveModal.style.display = 'flex'; }
+function closeReviveModal(){ reviveModal.style.display = 'none'; }
+document.getElementById('reviveRestart').addEventListener('click', ()=>{ restartMatch(); closeReviveModal(); });
+document.getElementById('reviveBuy').addEventListener('click', ()=>{
+  if(player.alive){ alert('You are alive'); return; }
+  if(player.usedRevive){ alert('Revive already used this match'); return; }
+  const cost = Math.max(reviveCostBase, Math.floor(reviveCostBase + wave*5));
+  if(save.coins >= cost){
+    save.coins -= cost; persist();
+    player.usedRevive = true; player.alive = true; player.hp = 60 + (UPGRADES.armor.level*UPGRADES.armor.effectPerLevel); player.ammo = player.maxAmmo + UPGRADES.ammo.level*UPGRADES.ammo.effectPerLevel;
+    closeReviveModal(); sfx(1100,0.12,'triangle',0.12); running = true;
+  } else alert('Not enough coins to revive');
+});
+
+// ---------- SHOP UI ----------
+const shopModal = document.getElementById('shopModal');
+document.getElementById('btnShop').addEventListener('click', ()=> { renderShop(); shopModal.style.display='flex'; });
+document.getElementById('closeShop').addEventListener('click', ()=> shopModal.style.display='none');
+document.getElementById('exportSave').addEventListener('click', ()=> { const a=document.createElement('a'); a.href='data:application/json,'+encodeURIComponent(JSON.stringify(save)); a.download='ur-save.json'; a.click(); });
+
+// render shop contents
+function renderShop(){
+  const skinsDiv = document.getElementById('skinsList'); skinsDiv.innerHTML='';
+  SKINS.forEach(s=>{
+    const owned = !!save.skins[s.id];
+    const div = document.createElement('div'); div.style.margin='4px'; div.style.padding='6px'; div.style.border='1px solid rgba(255,255,255,0.04)'; div.style.borderRadius='8px';
+    div.innerHTML = `<div style="display:flex;align-items:center;gap:10px"><div style="width:36px;height:22px;background:${s.color};border-radius:6px"></div><div style="flex:1">${s.name}</div><div>${s.price}c</div><div style="margin-left:8px"><button class="itemBtn" ${owned?'disabled':''} data-buy="${s.id}">${owned?'Owned':'Buy'}</button></div></div>`;
+    skinsDiv.appendChild(div);
+  });
+  const upDiv = document.getElementById('upgradesList'); upDiv.innerHTML='';
+  for(const key in UPGRADES){
+    const up = UPGRADES[key];
+    const price = up.basePrice * (up.level+1);
+    const disabled = up.level >= up.cap;
+    const line = document.createElement('div'); line.style.display='flex'; line.style.justifyContent='space-between'; line.style.padding='6px 0';
+    line.innerHTML = `<div><div style="font-weight:600">${up.name}</div><div class="small">Level ${up.level}/${up.cap}</div></div><div><div>${disabled? 'MAX' : price + 'c'}</div><div style="margin-top:6px"><button class="itemBtn" data-up="${key}" ${disabled? 'disabled':''}>${disabled? 'Max':'Upgrade'}</button></div></div>`;
+    upDiv.appendChild(line);
+  }
+  // attach handlers
+  document.querySelectorAll('[data-buy]').forEach(b=>{
+    b.onclick = ()=> {
+      const id = b.dataset.buy;
+      const sk = SKINS.find(s=>s.id===id);
+      if(!sk) return;
+      if(save.skins[id]) { alert('Already owned'); return; }
+      if(save.coins >= sk.price){ save.coins -= sk.price; save.skins[id]=true; persist(); renderShop(); alert('Purchased ' + sk.name); } else alert('Not enough coins');
+    };
+  });
+  document.querySelectorAll('[data-up]').forEach(b=>{
+    b.onclick = ()=> {
+      const key = b.dataset.up; const up = UPGRADES[key];
+      if(up.level >= up.cap){ alert('Max level'); return; }
+      const price = up.basePrice * (up.level+1);
+      if(save.coins >= price){ save.coins -= price; up.level++; save.upgrades[key] = up.level; saveState(); persist(); renderShop(); alert(up.name + ' upgraded to level ' + up.level); } else alert('Not enough coins');
+    };
+  });
+}
+
+// ---------- QUESTS ----------
+function resetQuests(){
+  quests = [
+    { id:'q_kills', title:'Kill 5 enemies', type:'kill', target:5, progress:0, reward:25, claimed:false },
+    { id:'q_collect', title:'Collect 50 coins', type:'collect', target:50, progress:0, reward:40, claimed:false },
+    { id:'q_wave', title:'Survive wave 3', type:'wave', target:3, progress:0, reward:60, claimed:false }
+  ];
+  renderQuests();
+}
+function renderQuests(){
+  questUI.innerHTML = '<div class="small" style="font-weight:700;margin-bottom:6px">Quests (session)</div>';
+  quests.forEach(q=>{
+    const div = document.createElement('div'); div.style.padding='6px'; div.style.border='1px solid rgba(255,255,255,0.03)'; div.style.margin='6px 0'; div.style.borderRadius='8px';
+    div.innerHTML = `<div style="display:flex;justify-content:space-between"><div>${q.title}</div><div>${q.claimed? 'Claimed' : (q.progress+'/'+q.target)}</div></div><div class="small">Reward: ${q.reward} coins</div>`;
+    if(!q.claimed && q.progress >= q.target){
+      const btn = document.createElement('button'); btn.textContent='Claim'; btn.className='itemBtn'; btn.onclick = ()=> { if(!q.claimed){ save.coins += q.reward; q.claimed = true; persist(); renderQuests(); alert('Quest claimed +'+q.reward+' coins'); } };
+      div.appendChild(btn);
+    }
+    questUI.appendChild(div);
+  });
+}
+function updateQuests(type, amount){
+  quests.forEach(q=>{
+    if(q.type === type && !q.claimed) { q.progress = Math.min(q.target, q.progress + amount); }
+  });
+  renderQuests();
+}
+
+// ---------- RENDER ----------
+let camX=player.x, camY=player.y, shake=0;
+function giveShake(v){ shake = Math.max(shake, v); }
+function render(){
+  camX += (player.x - camX) * 0.08; camY += (player.y - camY) * 0.08;
+  camX = clamp(camX, canvas.width/2, MAP_W - canvas.width/2); camY = clamp(camY, canvas.height/2, MAP_H - canvas.height/2);
+  const sx = (Math.random()*2-1) * shake, sy = (Math.random()*2-1) * shake;
+  if(shake>0) shake *= 0.85;
+  ctx.save(); ctx.translate(- (camX - canvas.width/2) + sx, - (camY - canvas.height/2) + sy);
+  // background
+  ctx.fillStyle = '#031428'; ctx.fillRect(0,0,MAP_W,MAP_H);
+  for(let gx=0; gx< MAP_W; gx+=100){ ctx.strokeStyle='rgba(255,255,255,0.01)'; ctx.beginPath(); ctx.moveTo(gx,0); ctx.lineTo(gx,MAP_H); ctx.stroke(); }
+  // pickups
+  for(const p of pickups){
+    if(p.type === 'coin'){ ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(p.x,p.y,8,0,Math.PI*2); ctx.fill(); }
+    else if(p.type === 'ammo'){ ctx.fillStyle='#9fe6ff'; ctx.fillRect(p.x-6,p.y-6,12,12); }
+  }
+  // enemies
+  for(const e of enemies){
+    if(!e.alive) continue;
+    ctx.fillStyle = e.kind === 'tank' ? '#ff8b6b' : '#f26b6b';
+    ctx.beginPath(); ctx.arc(e.x,e.y,ENEMY_RADIUS,0,Math.PI*2); ctx.fill();
+    // hp bar
+    ctx.fillStyle='#222'; ctx.fillRect(e.x-16,e.y+18,32,6);
+    ctx.fillStyle='#2ecc71'; ctx.fillRect(e.x-16,e.y+18,32*Math.max(0,e.hp/(e.kind==='tank'?50:20)),6);
+  }
+  // bullets
+  for(const b of bullets){ ctx.fillStyle='#ffd86b'; ctx.beginPath(); ctx.arc(b.x,b.y,3,0,Math.PI*2); ctx.fill(); }
+  // player
+  if(player.alive){
+    ctx.save(); ctx.translate(player.x,player.y); ctx.rotate(player.angle);
+    const skinColor = Object.keys(save.skins).length? Object.values(save.skins)[0] ? '#ffd86b' : '#7ef0a6' : '#7ef0a6';
+    // choose color based on first owned skin else default
+    let col = '#7ef0a6';
+    for(const s of SKINS){ if(save.skins[s.id]) { col = s.color; break; } }
+    ctx.fillStyle = col;
+    ctx.beginPath(); ctx.moveTo(14,0); ctx.lineTo(-10,10); ctx.lineTo(-6,0); ctx.lineTo(-10,-10); ctx.closePath(); ctx.fill();
+    ctx.restore();
+    // health bar
+    ctx.fillStyle='#222'; ctx.fillRect(player.x-32,player.y+22,64,8);
+    ctx.fillStyle='#2ecc71'; ctx.fillRect(player.x-32,player.y+22,64*(player.hp/(100 + UPGRADES.armor.level*UPGRADES.armor.effectPerLevel)),8);
+  } else {
+    ctx.fillStyle='#fff'; ctx.font='40px sans-serif'; ctx.textAlign='center'; ctx.fillText('YOU DIED', player.x, player.y);
+  }
+  ctx.restore();
+
+  // HUD overlay text
+  ctx.fillStyle='#fff'; ctx.font='14px Inter'; ctx.fillText(`Wave ${wave}`, 12, 18);
+  ctx.fillText(`HP: ${Math.max(0, Math.round(player.hp))}`, 12, 36);
+  ctx.fillText(`Ammo: ${player.ammo}/${player.maxAmmo + UPGRADES.ammo.level*UPGRADES.ammo.effectPerLevel}`, 12, 54);
+  ctx.fillText(`Kills: ${kills}`, 12, 72);
+}
+
+// ---------- MAIN LOOP ----------
+function gameLoop(t){
+  const dt = Math.min(0.04, (t - lastTime)/1000); lastTime = t;
+  // movement
+  if(running && player.alive){
+    let mvx = 0, mvy = 0;
+    if(keys['w']) mvy -= 1; if(keys['s']) mvy += 1; if(keys['a']) mvx -= 1; if(keys['d']) mvx += 1;
+    const len = Math.hypot(mvx,mvy);
+    if(len>0){ mvx /= len; mvy /= len; player.x += mvx * (player.speed + UPGRADES.speed.level*UPGRADES.speed.effectPerLevel) * dt; player.y += mvy * (player.speed + UPGRADES.speed.level*UPGRADES.speed.effectPerLevel) * dt; }
+    // aim pointer mapping
+    const r = canvas.getBoundingClientRect();
+    if(pointer.x || pointer.y){ const worldX = (pointer.x / canvas.width) * MAP_W; const worldY = (pointer.y / canvas.height) * MAP_H; player.angle = Math.atan2(worldY - player.y, worldX - player.x); }
+    // fire
+    playerFire();
+    // enemies update
+    enemies.forEach(e => { if(e.alive) enemyAI(e, dt); });
+    // bullets physics
+    bullets.forEach(b => { b.x += b.vx; b.y += b.vy; });
+    // collisions
+    collisions();
+    // pickups and garbage cleanup handled in collisions
+    enemies = enemies.filter(e=> e.alive || Math.random()<0.01); // fade dead enemies slowly
+    if(enemies.length === 0 && running){
+      running = false; setTimeout(()=>{ startWave(); updateQuests('wave',1); }, 900);
+    }
+  }
+  render();
+  requestAnimationFrame(gameLoop);
+}
+requestAnimationFrame(gameLoop);
+
+// ---------- BUTTONS ----------
+document.getElementById('btnStart').addEventListener('click', ()=> {
+  if(!running){
+    player.hp = Math.min(100 + UPGRADES.armor.level*UPGRADES.armor.effectPerLevel, player.hp + (UPGRADES.autoHeal.level?30:0));
+    player.ammo = Math.min(player.maxAmmo + UPGRADES.ammo.level*UPGRADES.ammo.effectPerLevel, player.maxAmmo + UPGRADES.ammo.level*UPGRADES.ammo.effectPerLevel);
+    startWave();
+  }
+});
+document.getElementById('btnRespawn').addEventListener('click', ()=> {
+  if(player.alive){ alert('You are alive'); return; }
+  openReviveModal();
+});
+
+// ---------- SHOP: initial setup ----------
+(function initShop(){
+  // store default upgrade levels from save
+  UPGRADES.speed.level = save.upgrades && save.upgrades.speed? save.upgrades.speed : UPGRADES.speed.level;
+  UPGRADES.ammo.level = save.upgrades && save.upgrades.ammo? save.upgrades.ammo : UPGRADES.ammo.level;
+  UPGRADES.armor.level = save.upgrades && save.upgrades.armor? save.upgrades.armor : UPGRADES.armor.level;
+  UPGRADES.autoHeal.level = save.upgrades && save.upgrades.autoHeal? save.upgrades.autoHeal : UPGRADES.autoHeal.level;
+  // make sure player stats reflect upgrades
+  player.maxAmmo = 10 + UPGRADES.ammo.level*UPGRADES.ammo.effectPerLevel;
+  player.speed = 180 + UPGRADES.speed.level*UPGRADES.speed.effectPerLevel;
+  // prepare skins map (persist colors into save.skins boolean only)
+  for(const s of SKINS) if(!save.skins[s.id]) save.skins[s.id] = save.skins[s.id]; // noop
+  persist();
+})();
+
+// ---------- QUESTS init ----------
+resetQuests();
+
+// ---------- Restart / Reset ----------
+function restartMatch(){
+  enemies = []; pickups=[]; bullets=[]; wave=0; kills=0; uiKills.textContent = 0; uiWave.textContent = 0; player.alive = true; player.usedRevive = false; player.hp = 100 + UPGRADES.armor.level*UPGRADES.armor.effectPerLevel; player.ammo = player.maxAmmo + UPGRADES.ammo.level*UPGRADES.ammo.effectPerLevel; running=false; resetQuests(); sfx(600,0.08,'sine',0.08);
+}
+
+// ---------- initial prewarm ----------
+for(let i=0;i<3;i++) spawnEnemy(Math.random()<0.2?'tank':'grunt');
+renderShop();
+
+// ---------- Expose debug helpers ----------
+window.UR = { startWave, spawnEnemy, save, restartMatch, UPGRADES, SKINS, spawnPickup };
+
+</script>
+</body>
+</html>
